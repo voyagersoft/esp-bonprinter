@@ -1,12 +1,29 @@
 # ESP32 Bonprinter
 
+## Projektidee
+
+Dieses Projekt soll einen Bondrucker mit einem ESP32 verbinden und das Drucken
+von Texten über eine lokale Webseite oder über das Internet ermöglichen.
+
+- Der ESP32 stellt ein eigenes WLAN und darin eine Webseite bereit. Auf dieser
+  Seite kann Text eingegeben und direkt auf dem Bondrucker gedruckt werden.
+- Zusätzlich fragt der ESP32 regelmäßig eine passwortgeschützte Webseite ab,
+  um dort bereitgestellte Texte abzuholen und zu drucken.
+- Ein kleines WordPress-Plugin soll die Texteingabe im Internet bereitstellen
+  und die Druckaufträge verwalten.
+
+Für den Abruf über das Internet benötigt der ESP32 zusätzlich eine passende
+Internetverbindung.
+
 ## Hardware
 
 - **Portable Thermodrucker**
   - SHUAIGUO Mini Bondrucker Thermo-Belegdrucker - PT-210
     - https://www.amazon.de/dp/B0D9NB8N97
     - Papierformat: 57 mm
-    - BlueTooth
+    - Bluetooth
+    - 1500 mAh Akku
+    - 203 dpi
     - Arduino
       - https://github.com/bitbank2/Thermal_Printer
       - https://forum.arduino.cc/t/portable-printer-pt-210/952646
@@ -14,7 +31,9 @@
   - NETUM Kabelloser Bluetooth-Belegungs-Thermodrucker - NT-1809DD
     - https://www.amazon.de/dp/B0854CCF75
     - Papiermaße: 58,0 ± 0,1 mm x Durchmesser 40,0 mm
-    - Bluetooth-Belegungsdrucker mit eingebautem wiederaufladbarem 2000 mAh Lithium-Ionen-Akku
+    - Bluetooth-Belegungsdrucker
+    - 203 dpi
+    - eingebauter wiederaufladbarem 2000 mAh Lithium-Ionen-Akku
     - ESC/POS/STAR kompatibler Befehlsset
     - 46 EUR
 - **Netzbetriebene Thermodrucker**
