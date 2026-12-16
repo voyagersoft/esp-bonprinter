@@ -15,6 +15,7 @@ static bool doConnect = false;
 static bool printed = false;
 
 class AdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks {
+  // Prüft gefundene BLE-Geräte und merkt den Bondrucker per MAC-Adresse vor.
   void onResult(BLEAdvertisedDevice advertisedDevice) override {
     String addr = advertisedDevice.getAddress().toString().c_str();
     addr.toUpperCase();
@@ -26,6 +27,7 @@ class AdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks {
   }
 };
 
+// Sucht in einem BLE-Service die bevorzugte oder alternativ eine andere beschreibbare Characteristic.
 BLERemoteCharacteristic* findWritableCharacteristic(BLERemoteService* service) {
   if (!service) return nullptr;
 
@@ -52,15 +54,24 @@ BLERemoteCharacteristic* findWritableCharacteristic(BLERemoteService* service) {
   return nullptr;
 }
 
-void sendEscPosHello(BLERemoteCharacteristic* chr, String text) {
+// Druckt den übergebenen Text als ESC/POS-Paket und teilt ihn für BLE in kleinere Blöcke auf.
+void sendEscPosText(BLERemoteCharacteristic* chr, String text) {
   if (!chr) return;
 
   // ESC @ (0x1B, 0x40) initialisiert den Drucker, \n schiebt das Papier vor
   String payload = String((char)0x1B) + String((char)0x40) + text + "\n\n\n";
   bool withResponse = chr->canWrite() && !chr->canWriteNoResponse();
-  chr->writeValue((uint8_t*)payload.c_str(), payload.length(), withResponse);
+  const size_t chunkSize = 20;
+  uint8_t* data = (uint8_t*)payload.c_str();
+
+  for (size_t offset = 0; offset < payload.length(); offset += chunkSize) {
+    size_t length = min(chunkSize, payload.length() - offset);
+    chr->writeValue(data + offset, length, withResponse);
+    delay(20);
+  }
 }
 
+// Initialisiert die serielle Ausgabe und startet den BLE-Gerätesuchlauf.
 void setup() {
   Serial.begin(115200);
   BLEDevice::init("");
@@ -71,6 +82,7 @@ void setup() {
   scan->start(10, false);
 }
 
+// Stellt die Verbindung her, findet die Druck-Characteristic und sendet den Text einmalig.
 void loop() {
   if (doConnect && targetDevice != nullptr) {
     doConnect = false;
@@ -81,7 +93,7 @@ void loop() {
       printerChar = findWritableCharacteristic(service);
 
       if (printerChar != nullptr && !printed) {
-        sendEscPosHello(printerChar, "Hallo Daniel: es geht...");
+        sendEscPosText(printerChar, "Hallo Daniel: es geht...");
         printed = true;
         delay(600);
       }
