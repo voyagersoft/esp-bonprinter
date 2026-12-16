@@ -52,13 +52,13 @@ BLERemoteCharacteristic* findWritableCharacteristic(BLERemoteService* service) {
   return nullptr;
 }
 
-void sendEscPosHello(BLERemoteCharacteristic* chr) {
+void sendEscPosHello(BLERemoteCharacteristic* chr, String text) {
   if (!chr) return;
 
   // ESC @ (0x1B, 0x40) initialisiert den Drucker, \n schiebt das Papier vor
-  uint8_t payload[] = {0x1B, 0x40, 'H', 'a', 'l', 'l', 'o', '\n', '\n', '\n'};
+  String payload = String((char)0x1B) + String((char)0x40) + text + "\n\n\n";
   bool withResponse = chr->canWrite() && !chr->canWriteNoResponse();
-  chr->writeValue(payload, sizeof(payload), withResponse);
+  chr->writeValue((uint8_t*)payload.c_str(), payload.length(), withResponse);
 }
 
 void setup() {
@@ -81,7 +81,7 @@ void loop() {
       printerChar = findWritableCharacteristic(service);
 
       if (printerChar != nullptr && !printed) {
-        sendEscPosHello(printerChar);
+        sendEscPosHello(printerChar, "Hallo Daniel: es geht...");
         printed = true;
         delay(600);
       }
