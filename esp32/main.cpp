@@ -82,24 +82,69 @@ void sendEscPosText(BLERemoteCharacteristic* chr, String text) {
   }
 }
 
-static const char PAGE[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8">
+static const char PAGE[] PROGMEM = R"HTML(<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Bonprinter</title>
-<style>body{font-family:sans-serif;max-width:480px;margin:1em auto;padding:0 1em}
-.tabs button{padding:.6em 1.2em;border:1px solid #888;background:#eee}.tabs button.on{background:#fff;border-bottom-color:#fff}
-.tab{display:none}.tab.on{display:block}textarea,input{width:100%;box-sizing:border-box;margin:.3em 0 1em;padding:.5em}
-textarea{height:10em}#msg{color:#060}</style></head><body>
-<div class="tabs"><button id="b0" class="on" onclick="show(0)">Print</button><button id="b1" onclick="show(1)">Config</button></div>
-<div id="t0" class="tab on"><form onsubmit="return send('/print',this)">
-<label>Text</label><textarea name="text" required></textarea><button>Drucken</button></form></div>
-<div id="t1" class="tab"><form onsubmit="return send('/config',this)">
-<label>SSID</label><input name="ssid" id="ssid">
-<label>Passwort (leer = unverändert)</label><input name="pass" type="password">
-<label>MAC des Bonprinters</label><input name="mac" id="mac"><button>Speichern</button></form></div>
-<p id="msg"></p>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:48px 20px;background:#f1f5f4;color:#1c3133;font:16px/1.5 system-ui,-apple-system,sans-serif}
+.app{max-width:520px;margin:auto}
+.header{display:flex;align-items:center;gap:14px;margin-bottom:26px}
+.logo{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:#176e64;color:#fff;flex:none}
+.logo svg{width:28px;height:28px}
+h1,h2,p{margin:0}
+h1{font-size:1.55rem;letter-spacing:-.03em;line-height:1.2}
+.subtitle,.description,.hint{color:#647a7a}
+.subtitle{font-size:.9rem}
+.card{background:#fff;border:1px solid #e1eae8;border-radius:20px;box-shadow:0 12px 35px rgba(34,70,65,.08);overflow:hidden}
+.tabs{display:flex;padding:8px;gap:4px;background:#e8f0ee}
+button{font:inherit;cursor:pointer}
+.tabs button{flex:1;padding:11px;border:0;border-radius:12px;background:transparent;color:#607977;font-weight:600}
+.tabs button.on{background:#fff;color:#176e64;box-shadow:0 2px 6px rgba(34,70,65,.1)}
+.content{padding:28px}
+.tab{display:none}.tab.on{display:block}
+h2{font-size:1.2rem;letter-spacing:-.02em}
+.description{font-size:.9rem;margin:5px 0 24px}
+label{display:block;margin-bottom:6px;font-size:.88rem;font-weight:650}
+textarea,input{display:block;width:100%;margin:0 0 18px;padding:12px 14px;border:1px solid #ccdcd8;border-radius:10px;background:#fbfdfc;color:#1c3133;font:inherit}
+textarea{min-height:170px;resize:vertical}
+textarea:focus,input:focus{outline:2px solid #86c7b9;outline-offset:1px;border-color:#176e64}
+.hint{font-size:.8rem;margin:-11px 0 18px}
+.primary{width:100%;padding:12px 16px;border:0;border-radius:10px;background:#176e64;color:#fff;font-weight:650}
+.primary:hover{background:#10594f}
+.secondary{width:100%;margin-top:10px;padding:12px 16px;border:1px solid #ccdcd8;border-radius:10px;background:#fff;color:#176e64;font-weight:650}
+.secondary:hover{background:#f1f5f4}
+button:focus-visible{outline:2px solid #176e64;outline-offset:2px}
+#msg:not(:empty){margin-top:20px;padding:12px 14px;border-radius:10px;background:#e5f5ee;color:#176048;font-size:.9rem}
+#msg.error:not(:empty){background:#fcebea;color:#a52d25}
+@media(max-width:480px){body{padding:28px 16px}.content{padding:22px}}
+</style></head><body>
+<main class="app">
+<header class="header">
+<div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6zM18 12h.01"/></svg></div>
+<div><h1>Bonprinter</h1><p class="subtitle">Dein Drucker im Netzwerk</p></div>
+</header>
+<div class="card">
+<nav class="tabs" aria-label="Bereiche">
+<button type="button" id="b0" class="on" onclick="show(0)">Print</button><button type="button" id="b1" onclick="show(1)">Config</button>
+</nav>
+<div class="content">
+<section id="t0" class="tab on"><h2>Text drucken</h2><p class="description">Schreibe eine Nachricht für deinen Bon.</p>
+<form onsubmit="return send('/print',this)">
+<label for="text">Dein Text</label><textarea id="text" name="text" placeholder="Was möchtest du drucken?" required></textarea><button class="primary">Drucken</button><button type="reset" class="secondary">Text löschen</button></form></section>
+<section id="t1" class="tab"><h2>Einstellungen</h2><p class="description">Verbinde den Bonprinter mit deinem Netzwerk und Drucker.</p>
+<form onsubmit="return send('/config',this)">
+<label for="ssid">WLAN-Name (SSID)</label><input name="ssid" id="ssid" autocomplete="off">
+<label for="pass">WLAN-Passwort</label><input name="pass" id="pass" type="password" autocomplete="new-password" aria-describedby="pass-hint">
+<p class="hint" id="pass-hint">Leer lassen, um das gespeicherte Passwort beizubehalten.</p>
+<label for="mac">MAC-Adresse des Bonprinters</label><input name="mac" id="mac" placeholder="AA:BB:CC:DD:EE:FF" autocapitalize="characters" spellcheck="false"><button class="primary">Speichern</button></form></section>
+<p id="msg" role="status" aria-live="polite"></p>
+</div></div></main>
 <script>
 function show(i){for(let n=0;n<2;n++){document.getElementById('t'+n).className='tab'+(n==i?' on':'');document.getElementById('b'+n).className=n==i?'on':''}}
-function send(u,f){fetch(u,{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>r.text()).then(t=>{document.getElementById('msg').textContent=t});return false}
-fetch('/config').then(r=>r.json()).then(c=>{ssid.value=c.ssid;mac.value=c.mac});
+function message(text,error){const msg=document.getElementById('msg');msg.textContent=text;msg.className=error?'error':''}
+function send(u,f){fetch(u,{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>r.text().then(t=>message(t,!r.ok))).catch(()=>message('Verbindung zum Bonprinter fehlgeschlagen.',true));return false}
+fetch('/config').then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac}).catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
 </script></body></html>)HTML";
 
 static String jsonEscape(const String& s) {
