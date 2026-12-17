@@ -1,0 +1,13 @@
+{
+    "folders": [
+        {
+            "name": "ESP Bonprinter",
+            "path": "."
+        }
+    ],
+    "extensions": {
+        "recommendations": [
+            "platformio.platformio-ide"
+        ]
+    }
+}
