@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include <esp_system.h>
 
 #define FIRMWARE_VERSION "v1.0.0"
 
@@ -16,6 +17,7 @@ static const char* DEFAULT_SERVICE_UUID = "e7810a71-73ae-499d-8c15-faa9aef0c3f2"
 static Preferences prefs;
 static WebServer server(80);
 static String cfgSsid, cfgPass, printerMac, serviceUuid;
+static char csrfToken[33];
 static String pendingText;
 static bool printPending = false;
 static bool printFailed = false;
@@ -164,7 +166,9 @@ async function submitForm(u,f){
   const button=f.querySelector('button[type="submit"],button:not([type])');
   if(u==='/print')button.disabled=true;
   try{
-    const r=await fetch(u,{method:'POST',body:new URLSearchParams(new FormData(f))});
+    const body=new URLSearchParams(new FormData(f));
+    body.set('csrfToken',await configLoaded);
+    const r=await fetch(u,{method:'POST',body});
     const text=await r.text();
     message(text,!r.ok);
     if(u==='/print' && r.ok){
@@ -184,7 +188,8 @@ async function submitForm(u,f){
   finally{if(u==='/print')button.disabled=false}
 }
 function send(u,f){submitForm(u,f);return false}
-fetch('/config').then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac;document.getElementById('serviceUuid').value=c.serviceUuid}).catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
+const configLoaded=fetch('/config',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac;document.getElementById('serviceUuid').value=c.serviceUuid;return c.csrfToken});
+configLoaded.catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
 </script></body></html>)HTML";
 
 static String jsonEscape(const String& s) {
@@ -241,13 +246,25 @@ void startWifi() {
 
 // Registriert die Webseite sowie die Endpunkte zum Drucken und Speichern der Konfiguration.
 void setupServer() {
+  uint8_t randomBytes[16];
+  esp_fill_random(randomBytes, sizeof(randomBytes));
+  const char hex[] = "0123456789abcdef";
+  for (size_t i = 0; i < sizeof(randomBytes); ++i) {
+    csrfToken[2 * i] = hex[randomBytes[i] >> 4];
+    csrfToken[2 * i + 1] = hex[randomBytes[i] & 0x0f];
+  }
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", PAGE); });
   server.on("/config", HTTP_GET, []() {
+    server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json",
                 "{\"ssid\":\"" + jsonEscape(cfgSsid) + "\",\"mac\":\"" + jsonEscape(printerMac) +
-                "\",\"serviceUuid\":\"" + jsonEscape(serviceUuid) + "\"}");
+                "\",\"serviceUuid\":\"" + jsonEscape(serviceUuid) + "\",\"csrfToken\":\"" + csrfToken + "\"}");
   });
   server.on("/config", HTTP_POST, []() {
+    if (!server.hasArg("csrfToken") || server.arg("csrfToken") != csrfToken) {
+      server.send(403, "text/plain", "Ungültiges CSRF-Token");
+      return;
+    }
     String mac = server.arg("mac");
     mac.trim();
     mac.toUpperCase();
@@ -286,6 +303,10 @@ void setupServer() {
     ESP.restart();
   });
   server.on("/print", HTTP_POST, []() {
+    if (!server.hasArg("csrfToken") || server.arg("csrfToken") != csrfToken) {
+      server.send(403, "text/plain", "Ungültiges CSRF-Token");
+      return;
+    }
     if (printPending) {
       server.send(503, "text/plain", "Drucker beschäftigt");
       return;
