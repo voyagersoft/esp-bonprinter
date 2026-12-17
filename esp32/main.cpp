@@ -18,11 +18,17 @@ static Preferences prefs;
 static WebServer server(80);
 static String cfgSsid, cfgPass, printerMac, serviceUuid;
 static char csrfToken[33];
-static String pendingText;
 static bool printPending = false;
 static bool printFailed = false;
 static uint32_t printJobId = 0;
 static const char* printResult = "";
+struct PrintResult {
+  bool failed;
+  const char* message;
+};
+static QueueHandle_t printQueue = nullptr;
+static QueueHandle_t resultQueue = nullptr;
+static bool printWorkerReady = false;
 
 // Optional: falls du eine bestimmte Characteristic-UUID erzwingen willst, hier eintragen:
 static BLEUUID PREFERRED_CHAR_UUID("00002af1-0000-1000-8000-00805f9b34fb");
@@ -311,7 +317,16 @@ void setupServer() {
       server.send(503, "text/plain", "Drucker beschäftigt");
       return;
     }
-    pendingText = server.arg("text");
+    if (!printWorkerReady) {
+      server.send(503, "text/plain", "Drucker nicht verfügbar");
+      return;
+    }
+    String* text = new String(server.arg("text"));
+    if (!text || xQueueSend(printQueue, &text, 0) != pdTRUE) {
+      delete text;
+      server.send(503, "text/plain", "Druckauftrag konnte nicht angenommen werden");
+      return;
+    }
     printPending = true;
     if (++printJobId == 0) ++printJobId;
     server.sendHeader("X-Print-Job", String(printJobId));
@@ -331,16 +346,16 @@ void setupServer() {
 }
 
 // Sucht den Bondrucker per BLE, verbindet sich und druckt den Text.
-void printText(const String& text) {
-  printFailed = true;
+PrintResult printText(const String& text) {
+  PrintResult result = {true, ""};
   targetDevice = nullptr;
   doConnect = false;
   BLEScan* scan = BLEDevice::getScan();
   scan->start(10, false);
   scan->clearResults();
   if (!doConnect || targetDevice == nullptr) {
-    printResult = "Bondrucker nicht gefunden";
-    return;
+    result.message = "Bondrucker nicht gefunden";
+    return result;
   }
   doConnect = false;
   BLEClient* client = BLEDevice::createClient();
@@ -356,23 +371,36 @@ void printText(const String& text) {
       if (sendEscPosText(printerChar, text)) {
         delay(600);
         if (client->isConnected()) {
-          printFailed = false;
-          printResult = "Druckversuch abgeschlossen.";
+          result.failed = false;
+          result.message = "Druckversuch abgeschlossen.";
         } else {
-          printResult = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
+          result.message = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
         }
       } else {
-        printResult = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
+        result.message = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
       }
     } else {
-      printResult = "Keine beschreibbare Characteristic für den Druckdienst gefunden.";
+      result.message = "Keine beschreibbare Characteristic für den Druckdienst gefunden.";
     }
     client->disconnect();
   } else {
-    printResult = "Verbindung zum Bondrucker fehlgeschlagen.";
+    result.message = "Verbindung zum Bondrucker fehlgeschlagen.";
   }
   delete targetDevice;
   targetDevice = nullptr;
+  return result;
+}
+
+void printWorker(void*) {
+  for (;;) {
+    String* text;
+    if (xQueueReceive(printQueue, &text, portMAX_DELAY) == pdTRUE) {
+      PrintResult result = printText(*text);
+      delete text;
+      Serial.println(result.message);
+      xQueueSend(resultQueue, &result, portMAX_DELAY);
+    }
+  }
 }
 
 // Initialisiert Konfiguration, WLAN, Webserver und BLE.
@@ -387,14 +415,20 @@ void setup() {
   BLEScan* scan = BLEDevice::getScan();
   scan->setAdvertisedDeviceCallbacks(new AdvertisedDeviceCallbacks());
   scan->setActiveScan(true);
+  printQueue = xQueueCreate(1, sizeof(String*));
+  resultQueue = xQueueCreate(1, sizeof(PrintResult));
+  if (printQueue && resultQueue) {
+    printWorkerReady = xTaskCreate(printWorker, "print", 8192, nullptr, 1, nullptr) == pdPASS;
+  }
 }
 
-// Bedient den Webserver und führt anstehende Druckaufträge aus.
+// Bedient den Webserver und übernimmt abgeschlossene Druckaufträge.
 void loop() {
   server.handleClient();
-  if (printPending) {
-    printText(pendingText);
-    Serial.println(printResult);
+  PrintResult result;
+  if (resultQueue && xQueueReceive(resultQueue, &result, 0) == pdTRUE) {
+    printFailed = result.failed;
+    printResult = result.message;
     printPending = false;
   }
   delay(5);
