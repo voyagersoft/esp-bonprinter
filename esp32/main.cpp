@@ -8,15 +8,14 @@
 #include <Preferences.h>
 
 static const char* AP_SSID = "esp-bonprinter";
-static const char* DEFAULT_PRINTER_MAC = "5A:4A:03:F3:C7:B4";
+static const char* DEFAULT_PRINTER_MAC = "AA:BB:CC:DD:EE:FF";
+static const char* DEFAULT_SERVICE_UUID = "e7810a71-73ae-499d-8c15-faa9aef0c3f2";
 
 static Preferences prefs;
 static WebServer server(80);
-static String cfgSsid, cfgPass, printerMac;
+static String cfgSsid, cfgPass, printerMac, serviceUuid;
 static String pendingText;
 static bool printPending = false;
-
-static BLEUUID SERVICE_UUID("e7810a71-73ae-499d-8c15-faa9aef0c3f2");
 
 // Optional: falls du eine bestimmte Characteristic-UUID erzwingen willst, hier eintragen:
 static BLEUUID PREFERRED_CHAR_UUID("00002af1-0000-1000-8000-00805f9b34fb");
@@ -110,6 +109,8 @@ textarea,input{display:block;width:100%;margin:0 0 18px;padding:12px 14px;border
 textarea{min-height:170px;resize:vertical}
 textarea:focus,input:focus{outline:2px solid #86c7b9;outline-offset:1px;border-color:#176e64}
 .hint{font-size:.8rem;margin:-11px 0 18px}
+.password-toggle{display:flex;align-items:center;gap:8px;margin:-7px 0 18px;font-weight:400;cursor:pointer}
+.password-toggle input{width:16px;height:16px;margin:0;padding:0;accent-color:#176e64}
 .primary{width:100%;padding:12px 16px;border:0;border-radius:10px;background:#176e64;color:#fff;font-weight:650}
 .primary:hover{background:#10594f}
 .secondary{width:100%;margin-top:10px;padding:12px 16px;border:1px solid #ccdcd8;border-radius:10px;background:#fff;color:#176e64;font-weight:650}
@@ -137,14 +138,18 @@ button:focus-visible{outline:2px solid #176e64;outline-offset:2px}
 <label for="ssid">WLAN-Name (SSID)</label><input name="ssid" id="ssid" autocomplete="off">
 <label for="pass">WLAN-Passwort</label><input name="pass" id="pass" type="password" autocomplete="new-password" aria-describedby="pass-hint">
 <p class="hint" id="pass-hint">Leer lassen, um das gespeicherte Passwort beizubehalten.</p>
-<label for="mac">MAC-Adresse des Bonprinters</label><input name="mac" id="mac" placeholder="AA:BB:CC:DD:EE:FF" autocapitalize="characters" spellcheck="false"><button class="primary">Speichern</button></form></section>
+<label class="password-toggle"><input type="checkbox" onchange="document.getElementById('pass').type=this.checked?'text':'password'">Passwort anzeigen</label>
+<label for="mac">MAC-Adresse des Bonprinters</label><input name="mac" id="mac" placeholder="AA:BB:CC:DD:EE:FF" autocapitalize="characters" spellcheck="false">
+<label for="serviceUuid">Service-UUID</label><input name="serviceUuid" id="serviceUuid" placeholder="e7810a71-73ae-499d-8c15-faa9aef0c3f2" maxlength="36" autocapitalize="off" spellcheck="false" required>
+<p class="hint">16-, 32- oder 128-Bit-Bluetooth-Service-UUID.</p>
+<button class="primary">Speichern</button></form></section>
 <p id="msg" role="status" aria-live="polite"></p>
 </div></div></main>
 <script>
 function show(i){for(let n=0;n<2;n++){document.getElementById('t'+n).className='tab'+(n==i?' on':'');document.getElementById('b'+n).className=n==i?'on':''}}
 function message(text,error){const msg=document.getElementById('msg');msg.textContent=text;msg.className=error?'error':''}
 function send(u,f){fetch(u,{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>r.text().then(t=>message(t,!r.ok))).catch(()=>message('Verbindung zum Bonprinter fehlgeschlagen.',true));return false}
-fetch('/config').then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac}).catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
+fetch('/config').then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac;document.getElementById('serviceUuid').value=c.serviceUuid}).catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
 </script></body></html>)HTML";
 
 static String jsonEscape(const String& s) {
@@ -156,12 +161,27 @@ static String jsonEscape(const String& s) {
   return o;
 }
 
+static bool isValidServiceUuid(const String& uuid) {
+  const size_t length = uuid.length();
+  if (length != 4 && length != 8 && length != 36) return false;
+  for (size_t i = 0; i < length; ++i) {
+    char c = uuid[i];
+    if (length == 36 && (i == 8 || i == 13 || i == 18 || i == 23)) {
+      if (c != '-') return false;
+    } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Lädt die dauerhaft gespeicherten Einstellungen aus dem Flash.
 void loadConfig() {
   prefs.begin("bonprinter", true);
   cfgSsid = prefs.getString("ssid", "");
   cfgPass = prefs.getString("pass", "");
   printerMac = prefs.getString("mac", DEFAULT_PRINTER_MAC);
+  serviceUuid = prefs.getString("service_uuid", DEFAULT_SERVICE_UUID);
   prefs.end();
   printerMac.toUpperCase();
 }
@@ -189,7 +209,8 @@ void setupServer() {
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", PAGE); });
   server.on("/config", HTTP_GET, []() {
     server.send(200, "application/json",
-                "{\"ssid\":\"" + jsonEscape(cfgSsid) + "\",\"mac\":\"" + jsonEscape(printerMac) + "\"}");
+                "{\"ssid\":\"" + jsonEscape(cfgSsid) + "\",\"mac\":\"" + jsonEscape(printerMac) +
+                "\",\"serviceUuid\":\"" + jsonEscape(serviceUuid) + "\"}");
   });
   server.on("/config", HTTP_POST, []() {
     String mac = server.arg("mac");
@@ -199,8 +220,22 @@ void setupServer() {
       server.send(400, "text/plain", "Ungültige MAC (Format AA:BB:CC:DD:EE:FF)");
       return;
     }
+    String uuid = server.arg("serviceUuid");
+    uuid.trim();
+    if (!isValidServiceUuid(uuid)) {
+      server.send(400, "text/plain", "Ungültige Service-UUID (4, 8 oder 36 Zeichen)");
+      return;
+    }
     String pass = server.arg("pass");
-    prefs.begin("bonprinter", false);
+    if (!prefs.begin("bonprinter", false)) {
+      server.send(500, "text/plain", "Einstellungen konnten nicht gespeichert werden");
+      return;
+    }
+    if (prefs.putString("service_uuid", uuid) != uuid.length()) {
+      prefs.end();
+      server.send(500, "text/plain", "Service-UUID konnte nicht gespeichert werden");
+      return;
+    }
     prefs.putString("ssid", server.arg("ssid"));
     if (pass.length() > 0 || server.arg("ssid").length() == 0) prefs.putString("pass", pass);
     prefs.putString("mac", mac);
@@ -235,8 +270,14 @@ void printText(const String& text) {
   doConnect = false;
   BLEClient* client = BLEDevice::createClient();
   if (client->connect(targetDevice)) {
-    printerChar = findWritableCharacteristic(client->getService(SERVICE_UUID));
+    Serial.println("Bondrucker gefunden");
+    printerChar = findWritableCharacteristic(client->getService(BLEUUID(serviceUuid.c_str())));
     if (printerChar != nullptr) {
+      Serial.println("Service-UUID: " + serviceUuid);
+      Serial.print("Characteristic-UUID: ");
+      Serial.println(printerChar->getUUID().toString().c_str());
+      Serial.println("Drucktext:");
+      Serial.println(text);
       sendEscPosText(printerChar, text);
       delay(600);
     }

@@ -23,6 +23,58 @@ bei verkleinerter SPIFFS-Partition; die beiden OTA-App-Partitionen und der
 NVS-Speicher für die Einstellungen bleiben erhalten. Beim Wechsel der
 Partitionstabelle sind vorhandene SPIFFS-Daten nicht mehr verwendbar.
 
+## Konfiguration
+
+Ist kein WLAN-Name gespeichert oder die Verbindung nicht möglich, öffnet der
+ESP den ungeschützten Access Point `esp-bonprinter`. Mit diesem WLAN verbinden
+und im Browser `http://192.168.4.1` öffnen. Ist der ESP mit einem WLAN
+verbunden, ist die Webseite stattdessen über seine dortige IP-Adresse
+erreichbar. Diese wird beim Start auf der seriellen Schnittstelle mit
+115200 Baud ausgegeben.
+
+Im Tab **Config** lassen sich folgende Einstellungen vornehmen:
+
+- **WLAN-Name (SSID):** Name des WLANs, mit dem sich der ESP verbinden soll.
+  Ohne SSID startet der eigene Access Point.
+- **WLAN-Passwort:** Ein eingegebenes Passwort ersetzt das gespeicherte
+  Passwort. Bleibt das Feld bei eingetragener SSID leer, bleibt das bisherige
+  Passwort erhalten – auch wenn die SSID geändert wurde. Sind SSID und
+  Passwort leer, wird das gespeicherte Passwort gelöscht. Die Checkbox
+  „Passwort anzeigen“ zeigt nur den aktuell eingegebenen Text.
+- **MAC-Adresse des Bonprinters:** Bluetooth-Adresse des Druckers im Format
+  `AA:BB:CC:DD:EE:FF`.
+- **Service-UUID:** Bluetooth-LE-Service des Druckers als 16-, 32- oder
+  128-Bit-UUID, zum Beispiel `180F` oder
+  `e7810a71-73ae-499d-8c15-faa9aef0c3f2`. Ohne gespeicherten Wert wird
+  `e7810a71-73ae-499d-8c15-faa9aef0c3f2` verwendet.
+
+**Speichern** legt die Einstellungen dauerhaft auf dem ESP ab und startet ihn
+neu. Danach kann sich die IP-Adresse ändern. Der offene Access Point ist für
+Geräte in Reichweite ohne Passwort zugänglich.
+
+### MAC-Adresse und Service-UUID mit nRF Connect ermitteln
+
+1. Den Drucker einschalten und in **nRF Connect** nach Bluetooth-LE-Geräten
+   suchen. Die erforderlichen Bluetooth- und gegebenenfalls
+   Standortberechtigungen erteilen.
+2. Den Drucker anhand seines Gerätenamens auswählen. Im Scan-Ergebnis steht
+   die Bluetooth-Adresse unter dem Namen (Markierung **1** im Screenshot).
+   Diese als MAC-Adresse in **Config** eintragen.
+3. Angezeigte Service-UUIDs stehen in den Scan-Details (Markierung **2**).
+   Die Liste kann unvollständig sein. Über **Connect** lassen sich die Dienste
+   und ihre Characteristics nach dem Verbinden genauer untersuchen.
+4. Die UUID des Druckdienstes in **Config** eintragen. Der passende Dienst hat
+   üblicherweise eine Characteristic mit **Write** oder **Write Without
+   Response**. Eine beschreibbare Characteristic allein garantiert noch nicht,
+   dass sie Druckdaten annimmt; Herstellerdokumentation oder ein Drucktest
+   helfen bei der Auswahl. Die Verbindung in nRF Connect anschließend trennen.
+
+![nRF Connect: MAC-Adresse und Service-UUID im Scan-Ergebnis](doc/nRF%20Connect_Scan.jpg)
+
+Der Drucker muss Bluetooth Low Energy unterstützen. Je nach Smartphone und
+Betriebssystem wird seine MAC-Adresse möglicherweise nicht angezeigt; manche
+Geräte verwenden außerdem wechselnde Bluetooth-Adressen.
+
 ## Hardware
 
 - **Portable Thermodrucker**
