@@ -17,12 +17,12 @@ static const char* DEFAULT_SERVICE_UUID = "e7810a71-73ae-499d-8c15-faa9aef0c3f2"
 static Preferences prefs;
 static WebServer server(80);
 static String cfgSsid, cfgPass, printerMac, serviceUuid;
+static char csrfToken[33];
 static String pendingText;
 static bool printPending = false;
 static bool printFailed = false;
 static uint32_t printJobId = 0;
 static const char* printResult = "";
-static String csrfToken;
 static SemaphoreHandle_t printMutex;
 static SemaphoreHandle_t disconnected;
 static TaskHandle_t printTaskHandle = nullptr;
@@ -173,14 +173,12 @@ footer a:hover{color:#176e64}
 <script>
 function show(i){for(let n=0;n<2;n++){document.getElementById('t'+n).className='tab'+(n==i?' on':'');document.getElementById('b'+n).className=n==i?'on':''}}
 function message(text,error){const msg=document.getElementById('msg');msg.textContent=text;msg.className=error?'error':''}
-let csrfToken='';
 async function submitForm(u,f){
   const button=f.querySelector('button[type="submit"],button:not([type])');
   if(u==='/print')button.disabled=true;
   try{
-    if(!csrfToken)throw new Error('Sicherheitstoken nicht verfügbar.');
     const body=new URLSearchParams(new FormData(f));
-    body.set('csrf',csrfToken);
+    body.set('csrfToken',await configLoaded);
     const r=await fetch(u,{method:'POST',body});
     const text=await r.text();
     message(text,!r.ok);
@@ -201,7 +199,8 @@ async function submitForm(u,f){
   finally{if(u==='/print')button.disabled=false}
 }
 function send(u,f){submitForm(u,f);return false}
-fetch('/config',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{csrfToken=c.csrf;document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac;document.getElementById('serviceUuid').value=c.serviceUuid}).catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
+const configLoaded=fetch('/config',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac;document.getElementById('serviceUuid').value=c.serviceUuid;return c.csrfToken});
+configLoaded.catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
 </script></body></html>)HTML";
 
 static String jsonEscape(const String& s) {
@@ -258,16 +257,23 @@ void startWifi() {
 
 // Registriert die Webseite sowie die Endpunkte zum Drucken und Speichern der Konfiguration.
 void setupServer() {
+  uint8_t randomBytes[16];
+  esp_fill_random(randomBytes, sizeof(randomBytes));
+  const char hex[] = "0123456789abcdef";
+  for (size_t i = 0; i < sizeof(randomBytes); ++i) {
+    csrfToken[2 * i] = hex[randomBytes[i] >> 4];
+    csrfToken[2 * i + 1] = hex[randomBytes[i] & 0x0f];
+  }
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", PAGE); });
   server.on("/config", HTTP_GET, []() {
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json",
                 "{\"ssid\":\"" + jsonEscape(cfgSsid) + "\",\"mac\":\"" + jsonEscape(printerMac) +
-                "\",\"serviceUuid\":\"" + jsonEscape(serviceUuid) + "\",\"csrf\":\"" + csrfToken + "\"}");
+                "\",\"serviceUuid\":\"" + jsonEscape(serviceUuid) + "\",\"csrfToken\":\"" + csrfToken + "\"}");
   });
   server.on("/config", HTTP_POST, []() {
-    if (!server.hasArg("csrf") || server.arg("csrf") != csrfToken) {
-      server.send(403, "text/plain", "Ungültiges Sicherheitstoken");
+    if (!server.hasArg("csrfToken") || server.arg("csrfToken") != csrfToken) {
+      server.send(403, "text/plain", "Ungültiges CSRF-Token");
       return;
     }
     String mac = server.arg("mac");
@@ -308,8 +314,8 @@ void setupServer() {
     ESP.restart();
   });
   server.on("/print", HTTP_POST, []() {
-    if (!server.hasArg("csrf") || server.arg("csrf") != csrfToken) {
-      server.send(403, "text/plain", "Ungültiges Sicherheitstoken");
+    if (!server.hasArg("csrfToken") || server.arg("csrfToken") != csrfToken) {
+      server.send(403, "text/plain", "Ungültiges CSRF-Token");
       return;
     }
     if (!printTaskHandle) {
@@ -427,13 +433,6 @@ void setup() {
   Serial.println("Bonprinter " FIRMWARE_VERSION);
   loadConfig();
   startWifi();
-  uint8_t randomBytes[16];
-  esp_fill_random(randomBytes, sizeof(randomBytes));
-  const char hex[] = "0123456789abcdef";
-  for (uint8_t b : randomBytes) {
-    csrfToken += hex[b >> 4];
-    csrfToken += hex[b & 0x0f];
-  }
 
   BLEDevice::init("");
   BLEScan* scan = BLEDevice::getScan();
