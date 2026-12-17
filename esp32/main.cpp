@@ -7,6 +7,8 @@
 #include <WebServer.h>
 #include <Preferences.h>
 
+#define FIRMWARE_VERSION "v1.0.0"
+
 static const char* AP_SSID = "esp-bonprinter";
 static const char* DEFAULT_PRINTER_MAC = "AA:BB:CC:DD:EE:FF";
 static const char* DEFAULT_SERVICE_UUID = "e7810a71-73ae-499d-8c15-faa9aef0c3f2";
@@ -123,7 +125,7 @@ textarea:focus,input:focus{outline:2px solid #86c7b9;outline-offset:1px;border-c
 button:focus-visible{outline:2px solid #176e64;outline-offset:2px}
 #msg:not(:empty){margin-top:20px;padding:12px 14px;border-radius:10px;background:#e5f5ee;color:#176048;font-size:.9rem}
 #msg.error:not(:empty){background:#fcebea;color:#a52d25}
-footer{text-align:center;margin-top:22px;font-size:.85rem}
+footer{text-align:center;margin-top:22px;font-size:.85rem;color:#647a7a}
 footer a{color:#647a7a}
 footer a:hover{color:#176e64}
 @media(max-width:480px){body{padding:28px 16px}.content{padding:22px}}
@@ -153,7 +155,7 @@ footer a:hover{color:#176e64}
 <button class="primary">Speichern</button></form></section>
 <p id="msg" role="status" aria-live="polite"></p>
 </div></div>
-<footer><a href="https://github.com/voyagersoft/esp-bonprinter/" target="_blank" rel="noopener noreferrer">Bonprinter auf GitHub (öffnet sich in einem neuen Fenster)</a></footer>
+<footer><p>Version )HTML" FIRMWARE_VERSION R"HTML(</p><a href="https://github.com/voyagersoft/esp-bonprinter/" target="_blank" rel="noopener noreferrer">Bonprinter auf GitHub (öffnet sich in einem neuen Fenster)</a></footer>
 </main>
 <script>
 function show(i){for(let n=0;n<2;n++){document.getElementById('t'+n).className='tab'+(n==i?' on':'');document.getElementById('b'+n).className=n==i?'on':''}}
@@ -349,6 +351,7 @@ void printText(const String& text) {
 // Initialisiert Konfiguration, WLAN, Webserver und BLE.
 void setup() {
   Serial.begin(115200);
+  Serial.println("Bonprinter " FIRMWARE_VERSION);
   loadConfig();
   startWifi();
   setupServer();
