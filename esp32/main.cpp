@@ -21,6 +21,7 @@ static char csrfToken[33];
 static String pendingText;
 static bool printPending = false;
 static bool printFailed = false;
+static bool printerAvailable = true;
 static uint32_t printJobId = 0;
 static const char* printResult = "";
 static SemaphoreHandle_t printMutex;
@@ -328,6 +329,11 @@ void setupServer() {
       server.send(503, "text/plain", "Drucker beschäftigt");
       return;
     }
+    if (!printerAvailable) {
+      xSemaphoreGive(printMutex);
+      server.send(503, "text/plain", "Druckdienst nicht verfügbar; ESP neu starten");
+      return;
+    }
     pendingText = server.arg("text");
     printPending = true;
     if (++printJobId == 0) ++printJobId;
@@ -361,7 +367,7 @@ void setupServer() {
 }
 
 // Sucht den Bondrucker per BLE, verbindet sich und druckt den Text.
-void printText(const String& text, bool& failed, const char*& result) {
+void printText(const String& text, bool& failed, const char*& result, bool& available) {
   failed = true;
   targetDevice = nullptr;
   doConnect = false;
@@ -399,7 +405,12 @@ void printText(const String& text, bool& failed, const char*& result) {
       result = "Keine beschreibbare Characteristic für den Druckdienst gefunden.";
     }
     if (client->isConnected()) client->disconnect();
-    xSemaphoreTake(disconnected, portMAX_DELAY);
+    // Den Client erst nach bestätigter Trennung erneut verwenden.
+    if (xSemaphoreTake(disconnected, pdMS_TO_TICKS(10000)) != pdTRUE) {
+      failed = true;
+      available = false;
+      result = "Bluetooth-Verbindung nicht getrennt; ESP neu starten.";
+    }
   } else {
     result = "Verbindung zum Bondrucker fehlgeschlagen.";
   }
@@ -415,12 +426,14 @@ void printTask(void*) {
     String text = pendingText;
     xSemaphoreGive(printMutex);
     bool failed;
+    bool available = true;
     const char* result;
-    printText(text, failed, result);
+    printText(text, failed, result, available);
     Serial.println(result);
     xSemaphoreTake(printMutex, portMAX_DELAY);
     printFailed = failed;
     printResult = result;
+    printerAvailable = available;
     pendingText = "";
     printPending = false;
     xSemaphoreGive(printMutex);
