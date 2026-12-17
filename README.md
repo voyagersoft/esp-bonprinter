@@ -15,6 +15,14 @@ von Texten über eine lokale Webseite oder über das Internet ermöglichen.
 Für den Abruf über das Internet benötigt der ESP32 zusätzlich eine passende
 Internetverbindung.
 
+## Firmware bauen
+
+Das PlatformIO-Umgebungsziel `esp32dev` setzt 4 MB Flash voraus und verwendet
+die Partitionstabelle `min_spiffs.csv`. Sie bietet mehr Platz für die Firmware
+bei verkleinerter SPIFFS-Partition; die beiden OTA-App-Partitionen und der
+NVS-Speicher für die Einstellungen bleiben erhalten. Beim Wechsel der
+Partitionstabelle sind vorhandene SPIFFS-Daten nicht mehr verwendbar.
+
 ## Hardware
 
 - **Portable Thermodrucker**
