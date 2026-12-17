@@ -16,6 +16,9 @@ static WebServer server(80);
 static String cfgSsid, cfgPass, printerMac, serviceUuid;
 static String pendingText;
 static bool printPending = false;
+static bool printFailed = false;
+static uint32_t printJobId = 0;
+static const char* printResult = "";
 
 // Optional: falls du eine bestimmte Characteristic-UUID erzwingen willst, hier eintragen:
 static BLEUUID PREFERRED_CHAR_UUID("00002af1-0000-1000-8000-00805f9b34fb");
@@ -65,8 +68,8 @@ BLERemoteCharacteristic* findWritableCharacteristic(BLERemoteService* service) {
 }
 
 // Druckt den übergebenen Text als ESC/POS-Paket und teilt ihn für BLE in kleinere Blöcke auf.
-void sendEscPosText(BLERemoteCharacteristic* chr, String text) {
-  if (!chr) return;
+bool sendEscPosText(BLERemoteCharacteristic* chr, String text) {
+  if (!chr) return false;
 
   // ESC @ (0x1B, 0x40) initialisiert den Drucker, \n schiebt das Papier vor
   String payload = String((char)0x1B) + String((char)0x40) + text + "\n\n\n";
@@ -75,10 +78,12 @@ void sendEscPosText(BLERemoteCharacteristic* chr, String text) {
   uint8_t* data = (uint8_t*)payload.c_str();
 
   for (size_t offset = 0; offset < payload.length(); offset += chunkSize) {
+    if (!chr->getRemoteService()->getClient()->isConnected()) return false;
     size_t length = min(chunkSize, payload.length() - offset);
     chr->writeValue(data + offset, length, withResponse);
     delay(20);
   }
+  return chr->getRemoteService()->getClient()->isConnected();
 }
 
 static const char PAGE[] PROGMEM = R"HTML(<!doctype html>
@@ -118,6 +123,9 @@ textarea:focus,input:focus{outline:2px solid #86c7b9;outline-offset:1px;border-c
 button:focus-visible{outline:2px solid #176e64;outline-offset:2px}
 #msg:not(:empty){margin-top:20px;padding:12px 14px;border-radius:10px;background:#e5f5ee;color:#176048;font-size:.9rem}
 #msg.error:not(:empty){background:#fcebea;color:#a52d25}
+footer{text-align:center;margin-top:22px;font-size:.85rem}
+footer a{color:#647a7a}
+footer a:hover{color:#176e64}
 @media(max-width:480px){body{padding:28px 16px}.content{padding:22px}}
 </style></head><body>
 <main class="app">
@@ -144,11 +152,36 @@ button:focus-visible{outline:2px solid #176e64;outline-offset:2px}
 <p class="hint">16-, 32- oder 128-Bit-Bluetooth-Service-UUID.</p>
 <button class="primary">Speichern</button></form></section>
 <p id="msg" role="status" aria-live="polite"></p>
-</div></div></main>
+</div></div>
+<footer><a href="https://github.com/voyagersoft/esp-bonprinter/" target="_blank" rel="noopener noreferrer">Bonprinter auf GitHub (öffnet sich in einem neuen Fenster)</a></footer>
+</main>
 <script>
 function show(i){for(let n=0;n<2;n++){document.getElementById('t'+n).className='tab'+(n==i?' on':'');document.getElementById('b'+n).className=n==i?'on':''}}
 function message(text,error){const msg=document.getElementById('msg');msg.textContent=text;msg.className=error?'error':''}
-function send(u,f){fetch(u,{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>r.text().then(t=>message(t,!r.ok))).catch(()=>message('Verbindung zum Bonprinter fehlgeschlagen.',true));return false}
+async function submitForm(u,f){
+  const button=f.querySelector('button[type="submit"],button:not([type])');
+  if(u==='/print')button.disabled=true;
+  try{
+    const r=await fetch(u,{method:'POST',body:new URLSearchParams(new FormData(f))});
+    const text=await r.text();
+    message(text,!r.ok);
+    if(u==='/print' && r.ok){
+      const id=r.headers.get('X-Print-Job');
+      if(!id)throw new Error('Druckstatus nicht verfügbar.');
+      let status;
+      do{
+        const controller=new AbortController();
+        const timeout=setTimeout(()=>controller.abort(),120000);
+        try{status=await fetch('/print-status?id='+encodeURIComponent(id),{cache:'no-store',signal:controller.signal})}
+        finally{clearTimeout(timeout)}
+        if(status.status===202)await new Promise(resolve=>setTimeout(resolve,1000));
+      }while(status.status===202);
+      message(await status.text(),!status.ok);
+    }
+  }catch(e){message(u==='/print'?'Druckstatus nicht verfügbar. Bitte den Drucker prüfen, bevor erneut gedruckt wird.':'Verbindung zum Bonprinter fehlgeschlagen.',true)}
+  finally{if(u==='/print')button.disabled=false}
+}
+function send(u,f){submitForm(u,f);return false}
 fetch('/config').then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac;document.getElementById('serviceUuid').value=c.serviceUuid}).catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
 </script></body></html>)HTML";
 
@@ -251,20 +284,33 @@ void setupServer() {
     }
     pendingText = server.arg("text");
     printPending = true;
+    if (++printJobId == 0) ++printJobId;
+    server.sendHeader("X-Print-Job", String(printJobId));
     server.send(200, "text/plain", "Druckauftrag angenommen");
+  });
+  server.on("/print-status", HTTP_GET, []() {
+    server.sendHeader("Cache-Control", "no-store");
+    if (printJobId == 0 || server.arg("id") != String(printJobId)) {
+      server.send(404, "text/plain", "Druckstatus nicht mehr verfügbar");
+    } else if (printPending) {
+      server.send(202, "text/plain", "Druckauftrag wird bearbeitet");
+    } else {
+      server.send(printFailed ? 500 : 200, "text/plain", printResult);
+    }
   });
   server.begin();
 }
 
 // Sucht den Bondrucker per BLE, verbindet sich und druckt den Text.
 void printText(const String& text) {
+  printFailed = true;
   targetDevice = nullptr;
   doConnect = false;
   BLEScan* scan = BLEDevice::getScan();
   scan->start(10, false);
   scan->clearResults();
   if (!doConnect || targetDevice == nullptr) {
-    Serial.println("Bondrucker nicht gefunden");
+    printResult = "Bondrucker nicht gefunden";
     return;
   }
   doConnect = false;
@@ -278,10 +324,23 @@ void printText(const String& text) {
       Serial.println(printerChar->getUUID().toString().c_str());
       Serial.println("Drucktext:");
       Serial.println(text);
-      sendEscPosText(printerChar, text);
-      delay(600);
+      if (sendEscPosText(printerChar, text)) {
+        delay(600);
+        if (client->isConnected()) {
+          printFailed = false;
+          printResult = "Druckversuch abgeschlossen.";
+        } else {
+          printResult = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
+        }
+      } else {
+        printResult = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
+      }
+    } else {
+      printResult = "Keine beschreibbare Characteristic für den Druckdienst gefunden.";
     }
     client->disconnect();
+  } else {
+    printResult = "Verbindung zum Bondrucker fehlgeschlagen.";
   }
   delete targetDevice;
   targetDevice = nullptr;
@@ -305,6 +364,7 @@ void loop() {
   server.handleClient();
   if (printPending) {
     printText(pendingText);
+    Serial.println(printResult);
     printPending = false;
   }
   delay(5);

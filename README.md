@@ -52,6 +52,11 @@ Im Tab **Config** lassen sich folgende Einstellungen vornehmen:
 neu. Danach kann sich die IP-Adresse ändern. Der offene Access Point ist für
 Geräte in Reichweite ohne Passwort zugänglich.
 
+Im Tab **Print** zeigt die Webseite nach Annahme eines Druckauftrags dessen
+Ergebnis an, etwa wenn der Bondrucker nicht gefunden wurde. Ein abgeschlossener
+Druckversuch bestätigt nicht, dass der Bon tatsächlich gedruckt wurde; der
+verwendete Bluetooth-Schreibzugriff liefert keine Druckbestätigung.
+
 ### MAC-Adresse und Service-UUID mit nRF Connect ermitteln
 
 1. Den Drucker einschalten und in **nRF Connect** nach Bluetooth-LE-Geräten
