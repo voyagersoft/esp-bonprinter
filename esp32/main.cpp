@@ -251,7 +251,13 @@ void setupServer() {
     String mac = server.arg("mac");
     mac.trim();
     mac.toUpperCase();
-    if (mac.length() != 17) {
+    bool validMac = mac.length() == 17;
+    for (size_t i = 0; validMac && i < mac.length(); ++i) {
+      const char c = mac[i];
+      validMac = (i % 3 == 2) ? c == ':' :
+          ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'));
+    }
+    if (!validMac) {
       server.send(400, "text/plain", "Ungültige MAC (Format AA:BB:CC:DD:EE:FF)");
       return;
     }
