@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include <esp_system.h>
 
 #define FIRMWARE_VERSION "v1.0.0"
 
@@ -21,6 +22,11 @@ static bool printPending = false;
 static bool printFailed = false;
 static uint32_t printJobId = 0;
 static const char* printResult = "";
+static String csrfToken;
+static SemaphoreHandle_t printMutex;
+static SemaphoreHandle_t disconnected;
+static TaskHandle_t printTaskHandle = nullptr;
+static BLEClient* printerClient = nullptr;
 
 // Optional: falls du eine bestimmte Characteristic-UUID erzwingen willst, hier eintragen:
 static BLEUUID PREFERRED_CHAR_UUID("00002af1-0000-1000-8000-00805f9b34fb");
@@ -39,6 +45,13 @@ class AdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks {
       targetDevice = new BLEAdvertisedDevice(advertisedDevice);
       doConnect = true;
     }
+  }
+};
+
+class PrinterClientCallbacks : public BLEClientCallbacks {
+  void onConnect(BLEClient*) override {}
+  void onDisconnect(BLEClient*) override {
+    xSemaphoreGive(disconnected);
   }
 };
 
@@ -160,11 +173,15 @@ footer a:hover{color:#176e64}
 <script>
 function show(i){for(let n=0;n<2;n++){document.getElementById('t'+n).className='tab'+(n==i?' on':'');document.getElementById('b'+n).className=n==i?'on':''}}
 function message(text,error){const msg=document.getElementById('msg');msg.textContent=text;msg.className=error?'error':''}
+let csrfToken='';
 async function submitForm(u,f){
   const button=f.querySelector('button[type="submit"],button:not([type])');
   if(u==='/print')button.disabled=true;
   try{
-    const r=await fetch(u,{method:'POST',body:new URLSearchParams(new FormData(f))});
+    if(!csrfToken)throw new Error('Sicherheitstoken nicht verfügbar.');
+    const body=new URLSearchParams(new FormData(f));
+    body.set('csrf',csrfToken);
+    const r=await fetch(u,{method:'POST',body});
     const text=await r.text();
     message(text,!r.ok);
     if(u==='/print' && r.ok){
@@ -184,7 +201,7 @@ async function submitForm(u,f){
   finally{if(u==='/print')button.disabled=false}
 }
 function send(u,f){submitForm(u,f);return false}
-fetch('/config').then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac;document.getElementById('serviceUuid').value=c.serviceUuid}).catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
+fetch('/config',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error();return r.json()}).then(c=>{csrfToken=c.csrf;document.getElementById('ssid').value=c.ssid;document.getElementById('mac').value=c.mac;document.getElementById('serviceUuid').value=c.serviceUuid}).catch(()=>message('Einstellungen konnten nicht geladen werden.',true));
 </script></body></html>)HTML";
 
 static String jsonEscape(const String& s) {
@@ -243,11 +260,16 @@ void startWifi() {
 void setupServer() {
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", PAGE); });
   server.on("/config", HTTP_GET, []() {
+    server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json",
                 "{\"ssid\":\"" + jsonEscape(cfgSsid) + "\",\"mac\":\"" + jsonEscape(printerMac) +
-                "\",\"serviceUuid\":\"" + jsonEscape(serviceUuid) + "\"}");
+                "\",\"serviceUuid\":\"" + jsonEscape(serviceUuid) + "\",\"csrf\":\"" + csrfToken + "\"}");
   });
   server.on("/config", HTTP_POST, []() {
+    if (!server.hasArg("csrf") || server.arg("csrf") != csrfToken) {
+      server.send(403, "text/plain", "Ungültiges Sicherheitstoken");
+      return;
+    }
     String mac = server.arg("mac");
     mac.trim();
     mac.toUpperCase();
@@ -286,45 +308,69 @@ void setupServer() {
     ESP.restart();
   });
   server.on("/print", HTTP_POST, []() {
+    if (!server.hasArg("csrf") || server.arg("csrf") != csrfToken) {
+      server.send(403, "text/plain", "Ungültiges Sicherheitstoken");
+      return;
+    }
+    if (!printTaskHandle) {
+      server.send(503, "text/plain", "Druckdienst nicht verfügbar");
+      return;
+    }
+    xSemaphoreTake(printMutex, portMAX_DELAY);
     if (printPending) {
+      xSemaphoreGive(printMutex);
       server.send(503, "text/plain", "Drucker beschäftigt");
       return;
     }
     pendingText = server.arg("text");
     printPending = true;
     if (++printJobId == 0) ++printJobId;
-    server.sendHeader("X-Print-Job", String(printJobId));
+    const uint32_t jobId = printJobId;
+    xSemaphoreGive(printMutex);
+    xTaskNotifyGive(printTaskHandle);
+    server.sendHeader("X-Print-Job", String(jobId));
     server.send(200, "text/plain", "Druckauftrag angenommen");
   });
   server.on("/print-status", HTTP_GET, []() {
     server.sendHeader("Cache-Control", "no-store");
-    if (printJobId == 0 || server.arg("id") != String(printJobId)) {
+    if (!printMutex) {
+      server.send(503, "text/plain", "Druckdienst nicht verfügbar");
+      return;
+    }
+    xSemaphoreTake(printMutex, portMAX_DELAY);
+    const uint32_t jobId = printJobId;
+    const bool pending = printPending;
+    const bool failed = printFailed;
+    const char* result = printResult;
+    xSemaphoreGive(printMutex);
+    if (jobId == 0 || server.arg("id") != String(jobId)) {
       server.send(404, "text/plain", "Druckstatus nicht mehr verfügbar");
-    } else if (printPending) {
+    } else if (pending) {
       server.send(202, "text/plain", "Druckauftrag wird bearbeitet");
     } else {
-      server.send(printFailed ? 500 : 200, "text/plain", printResult);
+      server.send(failed ? 500 : 200, "text/plain", result);
     }
   });
   server.begin();
 }
 
 // Sucht den Bondrucker per BLE, verbindet sich und druckt den Text.
-void printText(const String& text) {
-  printFailed = true;
+void printText(const String& text, bool& failed, const char*& result) {
+  failed = true;
   targetDevice = nullptr;
   doConnect = false;
   BLEScan* scan = BLEDevice::getScan();
   scan->start(10, false);
   scan->clearResults();
   if (!doConnect || targetDevice == nullptr) {
-    printResult = "Bondrucker nicht gefunden";
+    result = "Bondrucker nicht gefunden";
     return;
   }
   doConnect = false;
-  BLEClient* client = BLEDevice::createClient();
+  BLEClient* client = printerClient;
   if (client->connect(targetDevice)) {
     Serial.println("Bondrucker gefunden");
+    client->getServices();
     printerChar = findWritableCharacteristic(client->getService(BLEUUID(serviceUuid.c_str())));
     if (printerChar != nullptr) {
       Serial.println("Service-UUID: " + serviceUuid);
@@ -335,23 +381,44 @@ void printText(const String& text) {
       if (sendEscPosText(printerChar, text)) {
         delay(600);
         if (client->isConnected()) {
-          printFailed = false;
-          printResult = "Druckversuch abgeschlossen.";
+          failed = false;
+          result = "Druckversuch abgeschlossen.";
         } else {
-          printResult = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
+          result = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
         }
       } else {
-        printResult = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
+        result = "Verbindung zum Bondrucker unterbrochen; Druckstatus unbekannt.";
       }
     } else {
-      printResult = "Keine beschreibbare Characteristic für den Druckdienst gefunden.";
+      result = "Keine beschreibbare Characteristic für den Druckdienst gefunden.";
     }
-    client->disconnect();
+    if (client->isConnected()) client->disconnect();
+    xSemaphoreTake(disconnected, portMAX_DELAY);
   } else {
-    printResult = "Verbindung zum Bondrucker fehlgeschlagen.";
+    result = "Verbindung zum Bondrucker fehlgeschlagen.";
   }
+  printerChar = nullptr;
   delete targetDevice;
   targetDevice = nullptr;
+}
+
+void printTask(void*) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    xSemaphoreTake(printMutex, portMAX_DELAY);
+    String text = pendingText;
+    xSemaphoreGive(printMutex);
+    bool failed;
+    const char* result;
+    printText(text, failed, result);
+    Serial.println(result);
+    xSemaphoreTake(printMutex, portMAX_DELAY);
+    printFailed = failed;
+    printResult = result;
+    pendingText = "";
+    printPending = false;
+    xSemaphoreGive(printMutex);
+  }
 }
 
 // Initialisiert Konfiguration, WLAN, Webserver und BLE.
@@ -360,21 +427,30 @@ void setup() {
   Serial.println("Bonprinter " FIRMWARE_VERSION);
   loadConfig();
   startWifi();
-  setupServer();
+  uint8_t randomBytes[16];
+  esp_fill_random(randomBytes, sizeof(randomBytes));
+  const char hex[] = "0123456789abcdef";
+  for (uint8_t b : randomBytes) {
+    csrfToken += hex[b >> 4];
+    csrfToken += hex[b & 0x0f];
+  }
 
   BLEDevice::init("");
   BLEScan* scan = BLEDevice::getScan();
   scan->setAdvertisedDeviceCallbacks(new AdvertisedDeviceCallbacks());
   scan->setActiveScan(true);
+  printMutex = xSemaphoreCreateMutex();
+  disconnected = xSemaphoreCreateBinary();
+  if (printMutex && disconnected) {
+    printerClient = BLEDevice::createClient();
+    printerClient->setClientCallbacks(new PrinterClientCallbacks());
+    xTaskCreate(printTask, "print", 8192, nullptr, 1, &printTaskHandle);
+  }
+  setupServer();
 }
 
-// Bedient den Webserver und führt anstehende Druckaufträge aus.
+// Bedient den Webserver.
 void loop() {
   server.handleClient();
-  if (printPending) {
-    printText(pendingText);
-    Serial.println(printResult);
-    printPending = false;
-  }
   delay(5);
 }

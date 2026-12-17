@@ -50,12 +50,16 @@ Im Tab **Config** lassen sich folgende Einstellungen vornehmen:
 
 **Speichern** legt die Einstellungen dauerhaft auf dem ESP ab und startet ihn
 neu. Danach kann sich die IP-Adresse ändern. Der offene Access Point ist für
-Geräte in Reichweite ohne Passwort zugänglich.
+Geräte in Reichweite ohne Passwort zugänglich. Ein Sicherheitstoken schützt
+die Formulare vor fremden Webseiten, ersetzt aber keine Anmeldung: Geräte mit
+Netzwerkzugriff können weiterhin Einstellungen ändern und Druckaufträge senden.
 
 Im Tab **Print** zeigt die Webseite nach Annahme eines Druckauftrags dessen
 Ergebnis an, etwa wenn der Bondrucker nicht gefunden wurde. Ein abgeschlossener
 Druckversuch bestätigt nicht, dass der Bon tatsächlich gedruckt wurde; der
 verwendete Bluetooth-Schreibzugriff liefert keine Druckbestätigung.
+Während eines Druckauftrags bleibt die Webseite erreichbar; weitere Aufträge
+werden bis zum Abschluss als „Drucker beschäftigt“ abgewiesen.
 
 ### MAC-Adresse und Service-UUID mit nRF Connect ermitteln
 
