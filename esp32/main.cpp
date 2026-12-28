@@ -8,7 +8,7 @@
 #include <Preferences.h>
 #include <esp_system.h>
 
-#define FIRMWARE_VERSION "v1.0.0"
+#define FIRMWARE_VERSION "v1.1.0"
 
 static const char* AP_SSID = "esp-bonprinter";
 static const char* DEFAULT_PRINTER_MAC = "AA:BB:CC:DD:EE:FF";
@@ -26,8 +26,13 @@ static uint32_t printJobId = 0;
 static const char* printResult = "";
 static SemaphoreHandle_t printMutex;
 static SemaphoreHandle_t disconnected;
+static SemaphoreHandle_t scanCompleted;
 static TaskHandle_t printTaskHandle = nullptr;
 static BLEClient* printerClient = nullptr;
+static bool scanPending = false;
+static bool scanFailed = false;
+static uint32_t scanJobId = 0;
+static String scanResult;
 
 // Optional: falls du eine bestimmte Characteristic-UUID erzwingen willst, hier eintragen:
 static BLEUUID PREFERRED_CHAR_UUID("00002af1-0000-1000-8000-00805f9b34fb");
@@ -48,6 +53,7 @@ class AdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks {
     }
   }
 };
+static AdvertisedDeviceCallbacks printerScanCallbacks;
 
 class PrinterClientCallbacks : public BLEClientCallbacks {
   void onConnect(BLEClient*) override {}
@@ -139,6 +145,9 @@ textarea:focus,input:focus{outline:2px solid #86c7b9;outline-offset:1px;border-c
 button:focus-visible{outline:2px solid #176e64;outline-offset:2px}
 #msg:not(:empty){margin-top:20px;padding:12px 14px;border-radius:10px;background:#e5f5ee;color:#176048;font-size:.9rem}
 #msg.error:not(:empty){background:#fcebea;color:#a52d25}
+.scan-results{list-style:none;padding:0;margin:20px 0 0}
+.scan-results li{padding:12px 0;border-bottom:1px solid #e1eae8;overflow-wrap:anywhere}
+.scan-results small{display:block;color:#647a7a}
 footer{text-align:center;margin-top:22px;font-size:.85rem;color:#647a7a}
 footer a{color:#647a7a}
 footer a:hover{color:#176e64}
@@ -151,7 +160,7 @@ footer a:hover{color:#176e64}
 </header>
 <div class="card">
 <nav class="tabs" aria-label="Bereiche">
-<button type="button" id="b0" class="on" onclick="show(0)">Print</button><button type="button" id="b1" onclick="show(1)">Config</button>
+<button type="button" id="b0" class="on" onclick="show(0)">Print</button><button type="button" id="b1" onclick="show(1)">Config</button><button type="button" id="b2" onclick="show(2)">BT Scanner</button>
 </nav>
 <div class="content">
 <section id="t0" class="tab on"><h2>Text drucken</h2><p class="description">Schreibe eine Nachricht für deinen Bon.</p>
@@ -167,13 +176,43 @@ footer a:hover{color:#176e64}
 <label for="serviceUuid">Service-UUID</label><input name="serviceUuid" id="serviceUuid" placeholder="e7810a71-73ae-499d-8c15-faa9aef0c3f2" maxlength="36" autocapitalize="off" spellcheck="false" required>
 <p class="hint">16-, 32- oder 128-Bit-Bluetooth-Service-UUID.</p>
 <button class="primary">Speichern</button></form></section>
+<section id="t2" class="tab"><h2>BT Scanner</h2><p class="description">Suche nach Bluetooth-Low-Energy-Geräten in der Nähe.</p>
+<button type="button" id="scan" class="primary" onclick="scanDevices()">Scan</button>
+<p id="scan-message" role="status" aria-live="polite"></p><ul id="scan-results" class="scan-results"></ul></section>
 <p id="msg" role="status" aria-live="polite"></p>
 </div></div>
 <footer><p>Version )HTML" FIRMWARE_VERSION R"HTML(</p><a href="https://github.com/voyagersoft/esp-bonprinter/" target="_blank" rel="noopener noreferrer">Bonprinter auf GitHub (öffnet sich in einem neuen Fenster)</a></footer>
 </main>
 <script>
-function show(i){for(let n=0;n<2;n++){document.getElementById('t'+n).className='tab'+(n==i?' on':'');document.getElementById('b'+n).className=n==i?'on':''}}
+function show(i){for(let n=0;n<3;n++){document.getElementById('t'+n).className='tab'+(n==i?' on':'');document.getElementById('b'+n).className=n==i?'on':''}}
 function message(text,error){const msg=document.getElementById('msg');msg.textContent=text;msg.className=error?'error':''}
+async function scanDevices(){
+  const button=document.getElementById('scan'), status=document.getElementById('scan-message'), list=document.getElementById('scan-results');
+  button.disabled=true;list.replaceChildren();status.textContent='Scan wird gestartet …';
+  try{
+    const body=new URLSearchParams({csrfToken:await configLoaded});
+    const response=await fetch('/scan',{method:'POST',body});
+    if(!response.ok){status.textContent=await response.text();return}
+    const id=response.headers.get('X-Scan-Job');
+    if(!id)throw new Error('Scanstatus fehlt');
+    let result;
+    do{
+      status.textContent='Suche nach Geräten …';
+      result=await fetch('/scan-status?id='+encodeURIComponent(id),{cache:'no-store'});
+      if(result.status===202)await new Promise(resolve=>setTimeout(resolve,1000));
+    }while(result.status===202);
+    if(!result.ok){status.textContent=await result.text();return}
+    const devices=await result.json();
+    status.textContent=devices.length?`${devices.length} Gerät(e) gefunden.`:'Keine Geräte gefunden.';
+    for(const device of devices){
+      const item=document.createElement('li'), name=document.createElement('strong'), details=document.createElement('small');
+      name.textContent=device.name||'Unbekanntes Gerät';
+      details.textContent=`${device.address} · ${device.rssi} dBm`;
+      item.append(name,details);list.append(item);
+    }
+  }catch(e){status.textContent='Scanstatus nicht verfügbar. Verbindung zum Bonprinter prüfen.'}
+  finally{button.disabled=false}
+}
 async function submitForm(u,f){
   const button=f.querySelector('button[type="submit"],button:not([type])');
   if(u==='/print')button.disabled=true;
@@ -324,9 +363,10 @@ void setupServer() {
       return;
     }
     xSemaphoreTake(printMutex, portMAX_DELAY);
-    if (printPending) {
+    if (printPending || scanPending) {
+      const char* error = scanPending ? "Bluetooth beschäftigt" : "Drucker beschäftigt";
       xSemaphoreGive(printMutex);
-      server.send(503, "text/plain", "Drucker beschäftigt");
+      server.send(503, "text/plain", error);
       return;
     }
     if (!printerAvailable) {
@@ -361,6 +401,51 @@ void setupServer() {
       server.send(202, "text/plain", "Druckauftrag wird bearbeitet");
     } else {
       server.send(failed ? 500 : 200, "text/plain", result);
+    }
+  });
+  server.on("/scan", HTTP_POST, []() {
+    if (!server.hasArg("csrfToken") || server.arg("csrfToken") != csrfToken) {
+      server.send(403, "text/plain", "Ungültiges CSRF-Token");
+      return;
+    }
+    if (!printTaskHandle) {
+      server.send(503, "text/plain", "Bluetooth-Dienst nicht verfügbar");
+      return;
+    }
+    xSemaphoreTake(printMutex, portMAX_DELAY);
+    if (printPending || scanPending || !printerAvailable) {
+      const char* error = printerAvailable ? "Bluetooth beschäftigt" : "Bluetooth-Dienst nicht verfügbar; ESP neu starten";
+      xSemaphoreGive(printMutex);
+      server.send(503, "text/plain", error);
+      return;
+    }
+    scanPending = true;
+    scanResult = "";
+    if (++scanJobId == 0) ++scanJobId;
+    const uint32_t jobId = scanJobId;
+    xSemaphoreGive(printMutex);
+    xTaskNotifyGive(printTaskHandle);
+    server.sendHeader("X-Scan-Job", String(jobId));
+    server.send(200, "text/plain", "Scan gestartet");
+  });
+  server.on("/scan-status", HTTP_GET, []() {
+    server.sendHeader("Cache-Control", "no-store");
+    if (!printMutex) {
+      server.send(503, "text/plain", "Bluetooth-Dienst nicht verfügbar");
+      return;
+    }
+    xSemaphoreTake(printMutex, portMAX_DELAY);
+    const uint32_t jobId = scanJobId;
+    const bool pending = scanPending;
+    const bool failed = scanFailed;
+    const String result = scanResult;
+    xSemaphoreGive(printMutex);
+    if (jobId == 0 || server.arg("id") != String(jobId)) {
+      server.send(404, "text/plain", "Scanstatus nicht mehr verfügbar");
+    } else if (pending) {
+      server.send(202, "text/plain", "Scan läuft");
+    } else {
+      server.send(failed ? 500 : 200, failed ? "text/plain" : "application/json", result);
     }
   });
   server.begin();
@@ -419,12 +504,67 @@ void printText(const String& text, bool& failed, const char*& result, bool& avai
   targetDevice = nullptr;
 }
 
+void onScanCompleted(BLEScanResults) {
+  xSemaphoreGive(scanCompleted);
+}
+
+void runDeviceScan() {
+  BLEScan* scan = BLEDevice::getScan();
+  scan->setAdvertisedDeviceCallbacks(nullptr);
+  String result = "[";
+  bool failed = false;
+  bool available = true;
+  if (!scan->start(10, onScanCompleted, false)) {
+    failed = true;
+    result = "Bluetooth-Scan konnte nicht gestartet werden.";
+  } else if (xSemaphoreTake(scanCompleted, pdMS_TO_TICKS(20000)) != pdTRUE) {
+    scan->stop();
+    failed = true;
+    available = false;
+    result = "Bluetooth-Scan nicht abgeschlossen; ESP neu starten.";
+  } else {
+    BLEScanResults devices = scan->getResults();
+    for (int i = 0; i < devices.getCount(); ++i) {
+      BLEAdvertisedDevice device = devices.getDevice(i);
+      String address = device.getAddress().toString().c_str();
+      address.toUpperCase();
+      String entry = (i ? ",{\"name\":\"" : "{\"name\":\"");
+      entry += jsonEscape(String(device.getName().c_str()));
+      entry += "\",\"address\":\"" + address + "\",\"rssi\":" + String(device.getRSSI()) + "}";
+      if (!result.concat(entry)) {
+        failed = true;
+        result = "Nicht genügend Speicher für Scanergebnisse.";
+        break;
+      }
+    }
+    if (!failed && !result.concat("]")) {
+      failed = true;
+      result = "Nicht genügend Speicher für Scanergebnisse.";
+    }
+  }
+  if (available) {
+    scan->clearResults();
+    scan->setAdvertisedDeviceCallbacks(&printerScanCallbacks);
+  }
+  xSemaphoreTake(printMutex, portMAX_DELAY);
+  scanResult = result;
+  scanFailed = failed;
+  printerAvailable = available;
+  scanPending = false;
+  xSemaphoreGive(printMutex);
+}
+
 void printTask(void*) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     xSemaphoreTake(printMutex, portMAX_DELAY);
+    const bool scanning = scanPending;
     String text = pendingText;
     xSemaphoreGive(printMutex);
+    if (scanning) {
+      runDeviceScan();
+      continue;
+    }
     bool failed;
     bool available = true;
     const char* result;
@@ -449,11 +589,12 @@ void setup() {
 
   BLEDevice::init("");
   BLEScan* scan = BLEDevice::getScan();
-  scan->setAdvertisedDeviceCallbacks(new AdvertisedDeviceCallbacks());
+  scan->setAdvertisedDeviceCallbacks(&printerScanCallbacks);
   scan->setActiveScan(true);
   printMutex = xSemaphoreCreateMutex();
   disconnected = xSemaphoreCreateBinary();
-  if (printMutex && disconnected) {
+  scanCompleted = xSemaphoreCreateBinary();
+  if (printMutex && disconnected && scanCompleted) {
     printerClient = BLEDevice::createClient();
     printerClient->setClientCallbacks(new PrinterClientCallbacks());
     xTaskCreate(printTask, "print", 8192, nullptr, 1, &printTaskHandle);

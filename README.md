@@ -61,6 +61,13 @@ verwendete Bluetooth-Schreibzugriff liefert keine Druckbestätigung.
 Während eines Druckauftrags bleibt die Webseite erreichbar; weitere Aufträge
 werden bis zum Abschluss als „Drucker beschäftigt“ abgewiesen.
 
+Im Tab **BT Scanner** sucht **Scan** zehn Sekunden lang mit dem ESP32 nach
+Bluetooth-Low-Energy-Geräten in Reichweite. Angezeigt werden Gerätename,
+Bluetooth-Adresse und Signalstärke (RSSI); Geräte ohne Namen erscheinen als
+„Unbekanntes Gerät“. Klassische Bluetooth-Geräte werden nicht erfasst, und
+manche Geräte verwenden wechselnde Adressen. Während des Scans kann nicht
+gedruckt werden; während eines Druckauftrags ist kein Scan möglich.
+
 ### MAC-Adresse und Service-UUID mit nRF Connect ermitteln
 
 1. Den Drucker einschalten und in **nRF Connect** nach Bluetooth-LE-Geräten
