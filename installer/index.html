@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ESP32 Bonprinter installieren</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;padding:48px 20px;background:#f1f5f4;color:#1c3133;font:16px/1.5 system-ui,-apple-system,sans-serif}
+    main{max-width:560px;margin:auto}
+    h1{font-size:1.55rem;letter-spacing:-.03em}
+    .card{padding:28px;background:#fff;border:1px solid #e1eae8;border-radius:20px;box-shadow:0 12px 35px rgba(34,70,65,.08)}
+    p,ol{margin:0 0 18px}
+    li+li{margin-top:8px}
+    .hint{color:#647a7a;font-size:.9rem}
+    a{color:#176e64}
+    button{width:100%;padding:12px 16px;border:0;border-radius:10px;background:#176e64;color:#fff;font:inherit;font-weight:650;cursor:pointer}
+    button:hover{background:#10594f}
+    button:focus-visible{outline:2px solid #176e64;outline-offset:2px}
+    esp-web-install-button:not(:defined){display:none}
+    #load-error{color:#a52d25}
+  </style>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module" onload="document.getElementById('loading').hidden=true" onerror="document.getElementById('loading').hidden=true;document.getElementById('load-error').hidden=false"></script>
+</head>
+<body>
+<main>
+  <h1>ESP32 Bonprinter installieren</h1>
+  <div class="card">
+    <p>Installiere die aktuelle Firmware auf einem ESP32-Dev-Modul mit mindestens 4 MB Flash.</p>
+    <ol>
+      <li>ESP32 mit einem USB-Datenkabel verbinden.</li>
+      <li>Installation starten und den seriellen Anschluss auswählen.</li>
+      <li>Den Anweisungen folgen und den ESP32 bis zum Abschluss angeschlossen lassen.</li>
+    </ol>
+    <p class="hint">Verwende einen Browser mit Web Serial, z. B. Chrome oder Edge auf dem Computer. Falls kein Anschluss erscheint, prüfe Kabel und USB-Treiber. Bei Verbindungsproblemen kann es nötig sein, beim Verbinden die BOOT-Taste zu halten.</p>
+    <p class="hint">Beim vollständigen Löschen gehen gespeicherte Einstellungen verloren. Beim Wechsel der Partitionstabelle sind vorhandene SPIFFS-Daten nicht mehr verwendbar.</p>
+    <p id="loading">Installer wird geladen …</p>
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">Firmware installieren</button>
+      <p slot="unsupported">Dieser Browser unterstützt Web Serial nicht. Bitte verwende einen unterstützten Browser.</p>
+      <p slot="not-allowed">Der Zugriff auf Web Serial ist nicht erlaubt. Öffne diese Seite über HTTPS oder localhost.</p>
+    </esp-web-install-button>
+    <p id="load-error" hidden>Der Installer konnte nicht geladen werden. Bitte überprüfe deine Internetverbindung.</p>
+    <p class="hint"><a href="https://github.com/voyagersoft/esp-bonprinter#konfiguration">Anleitung zur anschließenden Konfiguration</a></p>
+  </div>
+</main>
+</body>
+</html>

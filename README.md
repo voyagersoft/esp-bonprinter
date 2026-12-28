@@ -15,6 +15,27 @@ von Texten über eine lokale Webseite oder über das Internet ermöglichen.
 Für den Abruf über das Internet benötigt der ESP32 zusätzlich eine passende
 Internetverbindung.
 
+## Firmware per Webinstaller installieren
+
+Der [Webinstaller](https://voyagersoft.github.io/esp-bonprinter/) installiert
+die aktuelle Firmware per USB auf einem ESP32-Dev-Modul mit mindestens 4 MB
+Flash. Benötigt werden ein USB-Datenkabel und ein Browser mit Web Serial, zum
+Beispiel Chrome oder Edge auf einem Computer. Den ESP32 anschließen, auf
+**Firmware installieren** klicken und den seriellen Anschluss auswählen.
+Gegebenenfalls müssen der USB-Treiber installiert oder beim Verbinden die
+BOOT-Taste gedrückt werden.
+
+Der Installer bietet beim Installieren das vollständige Löschen des Flashs an.
+Dabei gehen gespeicherte Einstellungen verloren. Beim Wechsel der
+Partitionstabelle sind vorhandene SPIFFS-Daten auch ohne vollständiges Löschen
+nicht mehr verwendbar. Nach der Installation erfolgt die Einrichtung wie unter
+**Konfiguration** beschrieben.
+
+Die Installerseite wird bei Änderungen auf `main` mit der dort gebauten Firmware
+über GitHub Actions veröffentlicht. Dafür muss in den Repository-Einstellungen
+unter **Pages** als Quelle **GitHub Actions** ausgewählt sein. Die Seite lädt
+ESP Web Tools von unpkg; zum Installieren ist eine Internetverbindung nötig.
+
 ## Firmware bauen
 
 Das PlatformIO-Umgebungsziel `esp32dev` setzt 4 MB Flash voraus und verwendet
