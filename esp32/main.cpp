@@ -205,10 +205,17 @@ async function scanDevices(){
     const devices=await result.json();
     status.textContent=devices.length?`${devices.length} Gerät(e) gefunden.`:'Keine Geräte gefunden.';
     for(const device of devices){
-      const item=document.createElement('li'), name=document.createElement('strong'), details=document.createElement('small');
+      const item=document.createElement('li'), name=document.createElement('strong');
       name.textContent=device.name||'Unbekanntes Gerät';
-      details.textContent=`${device.address} · ${device.rssi} dBm`;
-      item.append(name,details);list.append(item);
+      item.append(name);
+      const addDetail=text=>{const detail=document.createElement('small');detail.textContent=text;item.append(detail)};
+      addDetail(`${device.address} · Signalstärke ${device.rssi} dBm`);
+      if(device.txPower!==undefined)addDetail(`Sendeleistung: ${device.txPower} dBm`);
+      if(device.appearance!==undefined)addDetail(`Geräteklasse (Appearance): ${device.appearance}`);
+      if(device.serviceUuids.length)addDetail(`Angekündigte Dienste: ${device.serviceUuids.join(', ')}`);
+      if(device.manufacturerData)addDetail(`Herstellerdaten (Hex): ${device.manufacturerData}`);
+      for(const data of device.serviceData)addDetail(`Service-Daten (${data.uuid}): ${data.data}`);
+      list.append(item);
     }
   }catch(e){status.textContent='Scanstatus nicht verfügbar. Verbindung zum Bonprinter prüfen.'}
   finally{button.disabled=false}
@@ -250,6 +257,16 @@ static String jsonEscape(const String& s) {
     if (c >= 32) o += c;
   }
   return o;
+}
+
+static String hexEncode(const std::string& data) {
+  const char hex[] = "0123456789ABCDEF";
+  String encoded;
+  for (unsigned char byte : data) {
+    encoded += hex[byte >> 4];
+    encoded += hex[byte & 0x0F];
+  }
+  return encoded;
 }
 
 static bool isValidServiceUuid(const String& uuid) {
@@ -528,9 +545,26 @@ void runDeviceScan() {
       BLEAdvertisedDevice device = devices.getDevice(i);
       String address = device.getAddress().toString().c_str();
       address.toUpperCase();
-      String entry = (i ? ",{\"name\":\"" : "{\"name\":\"");
-      entry += jsonEscape(String(device.getName().c_str()));
-      entry += "\",\"address\":\"" + address + "\",\"rssi\":" + String(device.getRSSI()) + "}";
+      String entry = (i ? ",{\"name\":\"" : "{\"name\":\"") + jsonEscape(String(device.getName().c_str()));
+      entry += "\",\"address\":\"" + address + "\",\"rssi\":" + String(device.getRSSI());
+      if (device.haveTXPower()) entry += ",\"txPower\":" + String(device.getTXPower());
+      if (device.haveAppearance()) entry += ",\"appearance\":" + String(device.getAppearance());
+      entry += ",\"serviceUuids\":[";
+      for (int j = 0; j < device.getServiceUUIDCount(); ++j) {
+        if (j) entry += ",";
+        entry += "\"" + jsonEscape(String(device.getServiceUUID(j).toString().c_str())) + "\"";
+      }
+      entry += "]";
+      if (device.haveManufacturerData()) {
+        entry += ",\"manufacturerData\":\"" + hexEncode(device.getManufacturerData()) + "\"";
+      }
+      entry += ",\"serviceData\":[";
+      for (int j = 0; j < device.getServiceDataCount(); ++j) {
+        if (j) entry += ",";
+        entry += "{\"uuid\":\"" + jsonEscape(String(device.getServiceDataUUID(j).toString().c_str()));
+        entry += "\",\"data\":\"" + hexEncode(device.getServiceData(j)) + "\"}";
+      }
+      entry += "]}";
       if (!result.concat(entry)) {
         failed = true;
         result = "Nicht genügend Speicher für Scanergebnisse.";

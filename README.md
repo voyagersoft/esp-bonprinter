@@ -84,10 +84,13 @@ werden bis zum Abschluss als „Drucker beschäftigt“ abgewiesen.
 
 Im Tab **BT Scanner** sucht **Scan** zehn Sekunden lang mit dem ESP32 nach
 Bluetooth-Low-Energy-Geräten in Reichweite. Angezeigt werden Gerätename,
-Bluetooth-Adresse und Signalstärke (RSSI); Geräte ohne Namen erscheinen als
-„Unbekanntes Gerät“. Klassische Bluetooth-Geräte werden nicht erfasst, und
-manche Geräte verwenden wechselnde Adressen. Während des Scans kann nicht
-gedruckt werden; während eines Druckauftrags ist kein Scan möglich.
+Bluetooth-Adresse und Signalstärke (RSSI) sowie, sofern ausgesendet,
+Sendeleistung, Appearance, angekündigte Service-UUIDs und Hersteller- oder
+Service-Daten. Binäre Hersteller- und Service-Daten werden zur Anzeige als Hex
+kodiert. Geräte ohne Namen erscheinen als „Unbekanntes Gerät“. Klassische
+Bluetooth-Geräte werden nicht erfasst, und manche Geräte verwenden wechselnde
+Adressen. Während des Scans kann nicht gedruckt werden; während eines
+Druckauftrags ist kein Scan möglich.
 
 ### MAC-Adresse und Service-UUID mit nRF Connect ermitteln
 
